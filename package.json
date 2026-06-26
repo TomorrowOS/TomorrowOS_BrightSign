@@ -1,0 +1,12 @@
+{
+  "name": "tomorrowos-brightsign",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "tomorrowos-brightsign": "./cli/build.js"
+  },
+  "scripts": {
+    "build": "node ./cli/build.js"
+  }
+}

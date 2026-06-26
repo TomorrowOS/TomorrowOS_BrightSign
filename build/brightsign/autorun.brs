@@ -1,0 +1,183 @@
+' TomorrowOS BrightSign autorun
+' Pattern matches working testappBrightSign (SetPort + sleep before Show).
+' SD root: autorun.brs, index.html, main.js, platform-brightsign.js, style.css, ...
+
+Function TomorrowNormalizeVideoPath(path As Dynamic) As String
+    p = ""
+    if type(path) = "roString" then p = path
+    if type(path) = "String" then p = path
+    if p = "" then return ""
+
+    if LCase(Left(p, 12)) = "file:///sd:/" then return "sd:/" + Mid(p, 13)
+    if LCase(Left(p, 4)) = "sd:/" then return p
+    if LCase(Left(p, 12)) = "/storage/sd/" then return "sd:/" + Mid(p, 13)
+    if Left(p, 1) = "/" then return p
+    return "sd:/" + p
+End Function
+
+Function TomorrowVideoTransform(orientation As Dynamic) As String
+    orient = ""
+    if type(orientation) = "roString" then orient = orientation
+    if type(orientation) = "String" then orient = orientation
+
+    if orient = "portrait-right" then return "rot270"
+    if orient = "portrait-left" then return "rot90"
+    return "identity"
+End Function
+
+Sub TomorrowReplyVideoCommand(h As Object, requestId As Dynamic, ok As Boolean, message As String)
+    if requestId = invalid then return
+    h.PostJSMessage({
+        tomorrowos_video_response: "1",
+        requestId: requestId,
+        ok: ok,
+        message: message
+    })
+End Sub
+
+Function TomorrowEnsureVideoPlayer(state As Object, msgPort As Object) As Object
+    videoPlayer = state.videoPlayer
+    if type(videoPlayer) <> "roVideoPlayer" then
+        videoPlayer = CreateObject("roVideoPlayer")
+        if type(videoPlayer) <> "roVideoPlayer" then return invalid
+        videoPlayer.SetPort(msgPort)
+        videoPlayer.SetRectangle(CreateObject("roRectangle", 0, 0, 1920, 1080))
+        videoPlayer.SetViewMode("FillScreenAndCentered")
+        state.videoPlayer = videoPlayer
+    endif
+    return videoPlayer
+End Function
+
+Sub TomorrowStopVideo(state As Object)
+    videoPlayer = state.videoPlayer
+    if type(videoPlayer) = "roVideoPlayer" then
+        videoPlayer.StopClear()
+    endif
+End Sub
+
+Function TomorrowHandleVideoCommand(h As Object, msgPort As Object, state As Object, command As Object) As Object
+    if type(command) <> "roAssociativeArray" then return state
+    if command.Lookup("tomorrowos_video_cmd") <> "1" then return state
+
+    requestId = command.requestId
+    action = ""
+    if type(command.action) = "roString" then action = command.action
+    if type(command.action) = "String" then action = command.action
+
+    if action = "stop" then
+        showHtml = true
+        if command.showHtml = false then showHtml = false
+
+        TomorrowStopVideo(state)
+        if showHtml then
+            h.SetAlpha(255)
+            h.Raise()
+        endif
+        print "[TomorrowOS][roVideoPlayer] stop showHtml="; showHtml
+        TomorrowReplyVideoCommand(h, requestId, true, "stopped")
+        return state
+    endif
+
+    if action <> "play" then
+        TomorrowReplyVideoCommand(h, requestId, false, "unknown video command")
+        return state
+    endif
+
+    bsPath = TomorrowNormalizeVideoPath(command.path)
+    if bsPath = "" then
+        h.SetAlpha(255)
+        h.Raise()
+        TomorrowReplyVideoCommand(h, requestId, false, "missing video path")
+        return state
+    endif
+
+    videoPlayer = TomorrowEnsureVideoPlayer(state, msgPort)
+    if type(videoPlayer) <> "roVideoPlayer" then
+        h.SetAlpha(255)
+        h.Raise()
+        TomorrowReplyVideoCommand(h, requestId, false, "roVideoPlayer is not available")
+        return state
+    endif
+
+    transform = TomorrowVideoTransform(command.orientation)
+    loopMode = "NoLoop"
+    if command.loop = true then loopMode = "AlwaysLoop"
+
+    videoPlayer.SetRectangle(CreateObject("roRectangle", 0, 0, 1920, 1080))
+    videoPlayer.SetViewMode("FillScreenAndCentered")
+    videoPlayer.SetTransform(transform)
+    videoPlayer.SetLoopMode(loopMode)
+
+    playParams = {
+        Filename: bsPath,
+        ViewMode: "FillScreenAndCentered",
+        Transform: transform,
+        LoopMode: loopMode,
+        ZIndex: 1
+    }
+
+    videoPlayer.Stop()
+    print "[TomorrowOS][roVideoPlayer] play file "; bsPath; " transform="; transform; " loop="; loopMode
+    ok = videoPlayer.PlayFile(playParams)
+    print "[TomorrowOS][roVideoPlayer] PlayFile ok="; ok
+    if ok then
+        seekMs = 0
+        if type(command.seekMs) = "roInt" or type(command.seekMs) = "roInteger" then seekMs = command.seekMs
+        if type(command.seekMs) = "roFloat" then seekMs = Int(command.seekMs)
+        if seekMs > 0 then videoPlayer.Seek(seekMs)
+        h.SetAlpha(0)
+        TomorrowReplyVideoCommand(h, requestId, true, "playing")
+    else
+        h.SetAlpha(255)
+        h.Raise()
+        TomorrowReplyVideoCommand(h, requestId, false, "roVideoPlayer.PlayFile failed")
+    endif
+
+    return state
+End Function
+
+Sub Main()
+    msgPort = CreateObject("roMessagePort")
+    videoState = {
+        videoPlayer: invalid
+    }
+
+    r = CreateObject("roRectangle", 0, 0, 1920, 1080)
+
+    config = {
+        url: "file:///sd:/index.html"
+        nodejs_enabled: true
+        brightsign_js_objects_enabled: true
+        javascript_enabled: true
+        mouse_enabled: true
+        focus_enabled: true
+        storage_path: "SD:"
+        storage_quota: 1073741824
+        hwz_default: "on"
+    }
+
+    h = CreateObject("roHtmlWidget", r, config)
+    h.SetPort(msgPort)
+
+    ' Same 10s delay as testappBrightSign — lets storage/network settle before Show.
+    sleep(10000)
+
+    h.Show()
+
+    while true
+        msg = wait(0, msgPort)
+        print "type(msg)="; type(msg)
+        if type(msg) = "roHtmlWidgetEvent" then
+            eventData = msg.GetData()
+            if type(eventData) = "roAssociativeArray" and type(eventData.reason) = "roString" then
+                print "reason = "; eventData.reason
+                if eventData.reason = "load-error" then
+                    print "message = "; eventData.message
+                else if eventData.reason = "message" then
+                    videoState = TomorrowHandleVideoCommand(h, msgPort, videoState, eventData.message)
+                endif
+            endif
+        endif
+    end while
+
+End Sub
