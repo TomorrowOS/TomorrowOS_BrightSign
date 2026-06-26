@@ -1557,6 +1557,9 @@ const brandLogoEl = document.getElementById("brandLogo");
 const MIN_POLICY_SCHEDULER_MS = 1000;
 const MAX_POLICY_SCHEDULER_MS = 60000;
 const CONTENT_CROSSFADE_MS = 300;
+const BRIGHTSIGN_HTML_HANDOFF_PAINT_MS = 120;
+const BRIGHTSIGN_IMAGE_TO_VIDEO_HIDE_DELAY_MS = 300;
+const BRIGHTSIGN_IMAGE_TO_VIDEO_SWAP_DELAY_MS = 420;
 
 let currentBrand = null;
 const playerState = {
@@ -1737,6 +1740,19 @@ function shouldSkipVideoSeekOnResume() {
 
 function delayMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function waitForNextPaintFrames(frameCount = 2) {
+  return new Promise((resolve) => {
+    const step = (remaining) => {
+      if (remaining <= 0) {
+        resolve();
+        return;
+      }
+      requestAnimationFrame(() => step(remaining - 1));
+    };
+    step(Math.max(1, frameCount));
+  });
 }
 
 function persistPolicyCache(policy) {
@@ -2898,12 +2914,19 @@ function stopBrightSignRoVideoPlayer(options = {}) {
   if (!isBrightSignRuntime()) return;
   const platform = getPlatform();
   if (typeof platform?.stopRoVideoPlayer === "function") {
-    void platform.stopRoVideoPlayer(options);
+    return platform.stopRoVideoPlayer(options);
   }
+  return null;
 }
 
 function stopAllBrightSignRoVideoPlayersForHtml() {
-  stopBrightSignRoVideoPlayer({ stopAll: true, showHtml: true });
+  return stopBrightSignRoVideoPlayer({ stopAll: true, showHtml: true });
+}
+
+async function handoffBrightSignRoVideoToHtml() {
+  await waitForNextPaintFrames(2);
+  await delayMs(BRIGHTSIGN_HTML_HANDOFF_PAINT_MS);
+  await stopAllBrightSignRoVideoPlayersForHtml();
 }
 
 /** Fully detach a BrightSign HTML video so HWZ does not keep the last frame. */
@@ -4404,7 +4427,8 @@ function mountBrightSignRoVideoInLayer(layerEl, url, options = {}) {
         loop: options.loop === true,
         orientation: getSavedOrientation(),
         slot,
-        zIndex
+        zIndex,
+        hideHtmlDelayMs: Math.max(0, Number(options.hideHtmlDelayMs) || 0)
       }),
     pause: () => platform.stopRoVideoPlayer?.({ stopAll: true, showHtml: true }),
     stop: () => platform.stopRoVideoPlayer?.({ stopAll: true, showHtml: true })
@@ -4416,7 +4440,8 @@ function mountBrightSignRoVideoInLayer(layerEl, url, options = {}) {
       loop: options.loop === true,
       orientation: getSavedOrientation(),
       slot,
-      zIndex
+      zIndex,
+      hideHtmlDelayMs: Math.max(0, Number(options.hideHtmlDelayMs) || 0)
     })
     .then(() => roVideoElement)
     .catch((err) => {
@@ -4607,10 +4632,10 @@ async function showContent(content, context = {}) {
 
     let prefetched = tryConsumePrefetchedImage(url, context.index);
     if (prefetched) {
-      if (wasBrightSignRoVideo) stopAllBrightSignRoVideoPlayersForHtml();
       playerState.activeElement = prefetched.element;
       playerState.activeVideoLocalPath = null;
       swapContentLayers({ instant: true });
+      if (wasBrightSignRoVideo) await handoffBrightSignRoVideoToHtml();
       return {
         type: "image",
         content_url: url,
@@ -4624,10 +4649,10 @@ async function showContent(content, context = {}) {
 
     prefetched = tryConsumePrefetchedImage(url, context.index);
     if (prefetched) {
-      if (wasBrightSignRoVideo) stopAllBrightSignRoVideoPlayersForHtml();
       playerState.activeElement = prefetched.element;
       playerState.activeVideoLocalPath = null;
       swapContentLayers({ instant: true });
+      if (wasBrightSignRoVideo) await handoffBrightSignRoVideoToHtml();
       return {
         type: "image",
         content_url: url,
@@ -4640,9 +4665,9 @@ async function showContent(content, context = {}) {
     setDebug(cache.hit ? "Image cache hit. Playing local cached image..." : "Image cached. Playing local image...");
     const backLayer = prepareContentBackLayer();
     playerState.activeElement = await mountImageInLayer(backLayer, cache.localPath);
-    if (wasBrightSignRoVideo) stopAllBrightSignRoVideoPlayersForHtml();
     playerState.activeVideoLocalPath = null;
     swapContentLayers({ instant: true });
+    if (wasBrightSignRoVideo) await handoffBrightSignRoVideoToHtml();
     return {
       type: "image",
       content_url: url,
@@ -4669,6 +4694,7 @@ async function showContent(content, context = {}) {
     }
     setDebug(cache.hit ? "Video cache hit. Playing local cached video..." : "Video cached. Playing local video...");
     const remountingVideo = !!playerState.activeVideoLocalPath;
+    const brightSignHtmlToVideoHandoff = isBrightSignRuntime() && !wasBrightSignRoVideo;
     playerState.pendingVideoRemount = remountingVideo;
     try {
       playerState.activeElement = await mountVideoInLayer(
@@ -4677,7 +4703,8 @@ async function showContent(content, context = {}) {
         {
           seekMs: Number(context?.initialSeekMs) || 0,
           isRemount: remountingVideo,
-          loop: Number(context?.total) <= 1
+          loop: Number(context?.total) <= 1,
+          hideHtmlDelayMs: wasBrightSignRoVideo ? 0 : BRIGHTSIGN_IMAGE_TO_VIDEO_HIDE_DELAY_MS
         }
       );
     } finally {
@@ -4685,6 +4712,12 @@ async function showContent(content, context = {}) {
     }
     if (!isPlaybackGenerationCurrent(expectedGen)) {
       throw new Error("Playback cancelled after video mount");
+    }
+    if (brightSignHtmlToVideoHandoff) {
+      await delayMs(BRIGHTSIGN_IMAGE_TO_VIDEO_SWAP_DELAY_MS);
+      if (!isPlaybackGenerationCurrent(expectedGen)) {
+        throw new Error("Playback cancelled during video handoff");
+      }
     }
     playerState.activeVideoLocalPath = cache.localPath;
     swapContentLayers({ instant: true });
@@ -4704,9 +4737,9 @@ async function showContent(content, context = {}) {
     }
     backLayer = prepareContentBackLayer();
     playerState.activeElement = await mountIframeInLayer(backLayer, widget.launchUrl, { widget: true });
-    if (wasBrightSignRoVideo) stopAllBrightSignRoVideoPlayersForHtml();
     playerState.activeVideoLocalPath = null;
     swapContentLayers();
+    if (wasBrightSignRoVideo) await handoffBrightSignRoVideoToHtml();
     playerState.activeWidget = {
       destroy: () => {
         playerState.activeWidget = null;
@@ -4724,9 +4757,9 @@ async function showContent(content, context = {}) {
 
   backLayer = prepareContentBackLayer();
   playerState.activeElement = await mountIframeInLayer(backLayer, url);
-  if (wasBrightSignRoVideo) stopAllBrightSignRoVideoPlayersForHtml();
   playerState.activeVideoLocalPath = null;
   swapContentLayers();
+  if (wasBrightSignRoVideo) await handoffBrightSignRoVideoToHtml();
 
   return {
     type: "web",

@@ -94,11 +94,12 @@ Function TomorrowHandleVideoCommand(h As Object, msgPort As Object, state As Obj
         showHtml = true
         if command.showHtml = false then showHtml = false
 
-        TomorrowStopAllVideos(state)
         if showHtml then
             h.SetAlpha(255)
             h.Raise()
+            sleep(80)
         endif
+        TomorrowStopAllVideos(state)
         print "[TomorrowOS][roVideoPlayer] stop showHtml="; showHtml
         TomorrowReplyVideoCommand(h, requestId, true, "stopped")
         return state
@@ -155,6 +156,10 @@ Function TomorrowHandleVideoCommand(h As Object, msgPort As Object, state As Obj
         if type(command.seekMs) = "roInt" or type(command.seekMs) = "roInteger" then seekMs = command.seekMs
         if type(command.seekMs) = "roFloat" then seekMs = Int(command.seekMs)
         if seekMs > 0 then videoPlayer.Seek(seekMs)
+        hideHtmlDelayMs = 0
+        if type(command.hideHtmlDelayMs) = "roInt" or type(command.hideHtmlDelayMs) = "roInteger" then hideHtmlDelayMs = command.hideHtmlDelayMs
+        if type(command.hideHtmlDelayMs) = "roFloat" then hideHtmlDelayMs = Int(command.hideHtmlDelayMs)
+        if hideHtmlDelayMs > 0 then sleep(hideHtmlDelayMs)
         h.SetAlpha(0)
         TomorrowReplyVideoCommand(h, requestId, true, "playing")
     else

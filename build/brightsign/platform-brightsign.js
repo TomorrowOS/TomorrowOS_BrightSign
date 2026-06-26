@@ -204,7 +204,10 @@ try {
       loop: options.loop === true,
       orientation: String(options.orientation || "landscape"),
       slot: options.slot === 1 ? 1 : 0,
-      zIndex: Number.isFinite(options.zIndex) ? Math.max(1, Math.round(options.zIndex)) : 2
+      zIndex: Number.isFinite(options.zIndex) ? Math.max(1, Math.round(options.zIndex)) : 2,
+      hideHtmlDelayMs: Number.isFinite(options.hideHtmlDelayMs)
+        ? Math.max(0, Math.round(options.hideHtmlDelayMs))
+        : 0
     });
   }
 
