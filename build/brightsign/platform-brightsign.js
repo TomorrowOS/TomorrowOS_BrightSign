@@ -202,12 +202,15 @@ try {
       path: stat?.fileUri || toBrightScriptVideoPath(relPath),
       seekMs: Math.max(0, Number(options.seekMs) || 0),
       loop: options.loop === true,
-      orientation: String(options.orientation || "landscape")
+      orientation: String(options.orientation || "landscape"),
+      slot: options.slot === 1 ? 1 : 0,
+      zIndex: Number.isFinite(options.zIndex) ? Math.max(1, Math.round(options.zIndex)) : 2
     });
   }
 
   function stopRoVideoPlayer(options = {}) {
     return postVideoCommand("stop", {
+      stopAll: options.stopAll === true,
       showHtml: options.showHtml !== false
     }).catch((err) => {
       console.warn("[TomorrowOS][brightsign] roVideoPlayer stop failed:", err);

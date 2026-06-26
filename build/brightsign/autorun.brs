@@ -35,24 +35,50 @@ Sub TomorrowReplyVideoCommand(h As Object, requestId As Dynamic, ok As Boolean, 
     })
 End Sub
 
-Function TomorrowEnsureVideoPlayer(state As Object, msgPort As Object) As Object
-    videoPlayer = state.videoPlayer
+Function TomorrowCommandSlot(command As Object) As Integer
+    slot = 0
+    if type(command) = "roAssociativeArray" then
+        if type(command.slot) = "roInt" or type(command.slot) = "roInteger" then slot = command.slot
+        if type(command.slot) = "roFloat" then slot = Int(command.slot)
+    endif
+    if slot = 1 then return 1
+    return 0
+End Function
+
+Function TomorrowCommandZIndex(command As Object, state As Object) As Integer
+    zIndex = state.nextZIndex
+    if type(command) = "roAssociativeArray" then
+        if type(command.zIndex) = "roInt" or type(command.zIndex) = "roInteger" then zIndex = command.zIndex
+        if type(command.zIndex) = "roFloat" then zIndex = Int(command.zIndex)
+    endif
+    if zIndex < 1 then zIndex = 1
+    return zIndex
+End Function
+
+Function TomorrowEnsureVideoPlayer(state As Object, slot As Integer, msgPort As Object) As Object
+    videoPlayer = state.videoPlayers[slot]
     if type(videoPlayer) <> "roVideoPlayer" then
         videoPlayer = CreateObject("roVideoPlayer")
         if type(videoPlayer) <> "roVideoPlayer" then return invalid
         videoPlayer.SetPort(msgPort)
         videoPlayer.SetRectangle(CreateObject("roRectangle", 0, 0, 1920, 1080))
         videoPlayer.SetViewMode("FillScreenAndCentered")
-        state.videoPlayer = videoPlayer
+        state.videoPlayers[slot] = videoPlayer
     endif
     return videoPlayer
 End Function
 
-Sub TomorrowStopVideo(state As Object)
-    videoPlayer = state.videoPlayer
+Sub TomorrowStopVideoSlot(state As Object, slot As Integer)
+    videoPlayer = state.videoPlayers[slot]
     if type(videoPlayer) = "roVideoPlayer" then
         videoPlayer.StopClear()
     endif
+End Sub
+
+Sub TomorrowStopAllVideos(state As Object)
+    TomorrowStopVideoSlot(state, 0)
+    TomorrowStopVideoSlot(state, 1)
+    state.activeSlot = -1
 End Sub
 
 Function TomorrowHandleVideoCommand(h As Object, msgPort As Object, state As Object, command As Object) As Object
@@ -68,7 +94,7 @@ Function TomorrowHandleVideoCommand(h As Object, msgPort As Object, state As Obj
         showHtml = true
         if command.showHtml = false then showHtml = false
 
-        TomorrowStopVideo(state)
+        TomorrowStopAllVideos(state)
         if showHtml then
             h.SetAlpha(255)
             h.Raise()
@@ -91,7 +117,9 @@ Function TomorrowHandleVideoCommand(h As Object, msgPort As Object, state As Obj
         return state
     endif
 
-    videoPlayer = TomorrowEnsureVideoPlayer(state, msgPort)
+    slot = TomorrowCommandSlot(command)
+    zIndex = TomorrowCommandZIndex(command, state)
+    videoPlayer = TomorrowEnsureVideoPlayer(state, slot, msgPort)
     if type(videoPlayer) <> "roVideoPlayer" then
         h.SetAlpha(255)
         h.Raise()
@@ -113,14 +141,16 @@ Function TomorrowHandleVideoCommand(h As Object, msgPort As Object, state As Obj
         ViewMode: "FillScreenAndCentered",
         Transform: transform,
         LoopMode: loopMode,
-        ZIndex: 1
+        ZIndex: zIndex
     }
 
-    videoPlayer.Stop()
-    print "[TomorrowOS][roVideoPlayer] play file "; bsPath; " transform="; transform; " loop="; loopMode
+    print "[TomorrowOS][roVideoPlayer] play slot="; slot; " z="; zIndex; " "; bsPath; " transform="; transform; " loop="; loopMode
     ok = videoPlayer.PlayFile(playParams)
     print "[TomorrowOS][roVideoPlayer] PlayFile ok="; ok
     if ok then
+        state.activeSlot = slot
+        state.nextZIndex = zIndex + 1
+        if state.nextZIndex > 1000 then state.nextZIndex = 2
         seekMs = 0
         if type(command.seekMs) = "roInt" or type(command.seekMs) = "roInteger" then seekMs = command.seekMs
         if type(command.seekMs) = "roFloat" then seekMs = Int(command.seekMs)
@@ -138,8 +168,13 @@ End Function
 
 Sub Main()
     msgPort = CreateObject("roMessagePort")
+    videoPlayers = CreateObject("roArray", 2, true)
+    videoPlayers.Push(invalid)
+    videoPlayers.Push(invalid)
     videoState = {
-        videoPlayer: invalid
+        videoPlayers: videoPlayers,
+        activeSlot: -1,
+        nextZIndex: 2
     }
 
     r = CreateObject("roRectangle", 0, 0, 1920, 1080)

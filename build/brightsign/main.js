@@ -2874,6 +2874,26 @@ function isBrightSignRoVideoElement(el) {
   return el?.tagName === "ROVIDEOPLAYER";
 }
 
+let brightSignRoVideoNextSlot = 0;
+let brightSignRoVideoNextZIndex = 2;
+
+function getNextBrightSignRoVideoSlot() {
+  const activeSlot = Number(playerState.activeElement?.slot);
+  if (isBrightSignRoVideoElement(playerState.activeElement) && (activeSlot === 0 || activeSlot === 1)) {
+    return activeSlot === 0 ? 1 : 0;
+  }
+
+  const slot = brightSignRoVideoNextSlot === 1 ? 1 : 0;
+  brightSignRoVideoNextSlot = slot === 0 ? 1 : 0;
+  return slot;
+}
+
+function getNextBrightSignRoVideoZIndex() {
+  brightSignRoVideoNextZIndex += 1;
+  if (brightSignRoVideoNextZIndex > 1000) brightSignRoVideoNextZIndex = 2;
+  return brightSignRoVideoNextZIndex;
+}
+
 function stopBrightSignRoVideoPlayer(options = {}) {
   if (!isBrightSignRuntime()) return;
   const platform = getPlatform();
@@ -2883,7 +2903,7 @@ function stopBrightSignRoVideoPlayer(options = {}) {
 }
 
 function stopAllBrightSignRoVideoPlayersForHtml() {
-  stopBrightSignRoVideoPlayer({ showHtml: true });
+  stopBrightSignRoVideoPlayer({ stopAll: true, showHtml: true });
 }
 
 /** Fully detach a BrightSign HTML video so HWZ does not keep the last frame. */
@@ -2912,13 +2932,18 @@ function releaseHtmlVideoElement(video) {
 
 function releaseVideosInLayer(layerEl, options = {}) {
   if (!layerEl) return;
+  const skipSlot = options.skipSlot === 1 ? 1 : options.skipSlot === 0 ? 0 : null;
   layerEl.querySelectorAll("[data-ro-video-player='true']").forEach((marker) => {
     if (playerState.activeElement?.marker === marker) return;
+
+    const markerSlot = Number(marker.getAttribute("data-ro-video-slot"));
+    const slot = markerSlot === 1 ? 1 : 0;
+    if (slot === skipSlot) return;
 
     const videoStillActive = isBrightSignRoVideoElement(playerState.activeElement);
     if (videoStillActive) return;
 
-    stopBrightSignRoVideoPlayer({ showHtml: true });
+    stopBrightSignRoVideoPlayer({ stopAll: true, showHtml: true });
   });
   layerEl.querySelectorAll("video").forEach((video) => releaseHtmlVideoElement(video));
   layerEl.innerHTML = "";
@@ -2929,7 +2954,7 @@ function releaseAllPlaybackVideos() {
     releaseHtmlVideoElement(playerState.activeElement);
   }
   if (isBrightSignRoVideoElement(playerState.activeElement)) {
-    stopBrightSignRoVideoPlayer({ showHtml: true });
+    stopBrightSignRoVideoPlayer({ stopAll: true, showHtml: true });
   }
   releaseVideosInLayer(document.getElementById("contentLayer0"));
   releaseVideosInLayer(document.getElementById("contentLayer1"));
@@ -3970,7 +3995,9 @@ async function replayVideoInPlace(localPath, seekMs = 0) {
       await getPlatform()?.playRoVideoPlayer?.(localPath, {
         seekMs,
         loop: true,
-        orientation: getSavedOrientation()
+        orientation: getSavedOrientation(),
+        slot: el.slot === 1 ? 1 : 0,
+        zIndex: el.zIndex || 2
       });
       return true;
     } catch (err) {
@@ -4352,10 +4379,13 @@ function mountBrightSignRoVideoInLayer(layerEl, url, options = {}) {
     return Promise.reject(new Error("BrightSign roVideoPlayer bridge is not available"));
   }
 
-  releaseVideosInLayer(layerEl);
+  const slot = getNextBrightSignRoVideoSlot();
+  const zIndex = getNextBrightSignRoVideoZIndex();
+  releaseVideosInLayer(layerEl, { skipSlot: slot });
   const marker = document.createElement("div");
   marker.className = "content-video content-video--ro";
   marker.setAttribute("data-ro-video-player", "true");
+  marker.setAttribute("data-ro-video-slot", String(slot));
   marker.style.width = "100%";
   marker.style.height = "100%";
   marker.style.backgroundColor = "transparent";
@@ -4364,23 +4394,29 @@ function mountBrightSignRoVideoInLayer(layerEl, url, options = {}) {
   const roVideoElement = {
     tagName: "ROVIDEOPLAYER",
     localPath: url,
+    slot,
+    zIndex,
     layerEl,
     marker,
     play: () =>
       platform.playRoVideoPlayer(url, {
         seekMs: 0,
         loop: options.loop === true,
-        orientation: getSavedOrientation()
+        orientation: getSavedOrientation(),
+        slot,
+        zIndex
       }),
-    pause: () => platform.stopRoVideoPlayer?.({ showHtml: true }),
-    stop: () => platform.stopRoVideoPlayer?.({ showHtml: true })
+    pause: () => platform.stopRoVideoPlayer?.({ stopAll: true, showHtml: true }),
+    stop: () => platform.stopRoVideoPlayer?.({ stopAll: true, showHtml: true })
   };
 
   return platform
     .playRoVideoPlayer(url, {
       seekMs: Math.max(0, Number(options.seekMs) || 0),
       loop: options.loop === true,
-      orientation: getSavedOrientation()
+      orientation: getSavedOrientation(),
+      slot,
+      zIndex
     })
     .then(() => roVideoElement)
     .catch((err) => {
