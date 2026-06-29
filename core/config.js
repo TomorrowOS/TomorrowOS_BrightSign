@@ -4,7 +4,7 @@
  */
 window.TOMORROWOS_CONFIG = {
   /** HTTP or HTTPS CMS URL (converted to ws:// / wss:// at runtime). */
-  cmsEndpoint: "https://tmrw2.replit.app",
+  cmsEndpoint: "http://192.168.1.105:3000",
   /** landscape | portrait-right | portrait-left */
   orientation: "landscape"
 };

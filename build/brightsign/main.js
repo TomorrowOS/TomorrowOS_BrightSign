@@ -2282,19 +2282,17 @@ function getPlayerBootUptimeSec() {
 function buildDeviceHandshake() {
   const info = getDeviceInfo();
   const model = info.model || null;
-  const firmware = info.firmware || null;
   const serialNumber = info.serialNumber || getDeviceSerialNumber() || deviceId;
   const bootUptimeSec = getPlayerBootUptimeSec();
 
   const platformId = isBrightSignRuntime() ? "brightsign" : "web";
   const defaultName = isBrightSignRuntime() ? "BrightSign Player" : "BrightSign Player (dev)";
-  const systemLabel = firmware ? `BrightSign OS (${firmware})` : "BrightSign OS";
 
   return {
     platform: platformId,
-    playerVersion: "0.3.5",
+    playerVersion: "1.0.0",
     deviceName: model || defaultName,
-    system: systemLabel,
+    system: "BrightSignOS",
     serialNumber,
     bootUptimeSec,
     bootedAt: new Date(Date.now() - bootUptimeSec * 1000).toISOString()
@@ -2694,7 +2692,7 @@ function getHiddenDeviceMenuRows() {
     else cmsConnection = "Disconnected";
   }
 
-  let playerVersion = "0.3.5";
+  let playerVersion = "1.0.0";
   try {
     playerVersion = buildDeviceHandshake().playerVersion || playerVersion;
   } catch (_) {}
