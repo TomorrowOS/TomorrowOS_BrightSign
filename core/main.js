@@ -2467,6 +2467,27 @@ function connect() {
       }
     }
 
+    if (msg.type === "command" && msg.method === "device.captureScreen") {
+      try {
+        const screenshot = await captureDeviceScreenshot();
+        socket.send(JSON.stringify({
+          type: "command.result",
+          commandId: msg.commandId,
+          method: msg.method,
+          status: "success",
+          data: { screenshot }
+        }));
+      } catch (err) {
+        socket.send(JSON.stringify({
+          type: "command.result",
+          commandId: msg.commandId,
+          method: msg.method,
+          status: "failed",
+          error: err.message
+        }));
+      }
+    }
+
     //reboot Device
     if (msg.type === "command" && msg.method === "device.power.reboot") {
       try {
@@ -2804,6 +2825,9 @@ function getDeviceCapabilities() {
         },
         "device.content.clear": {
           supported: true
+        },
+        "device.captureScreen": {
+          supported: true
         }
       }
     };
@@ -2822,9 +2846,163 @@ function getDeviceCapabilities() {
       },
       "device.content.clear": {
         supported: false
+      },
+      "device.captureScreen": {
+        supported: false
       }
     }
   };
+}
+
+const SCREENSHOT_MAX_DIMENSION = 1280;
+
+function getScreenshotViewport() {
+  const width = Math.max(
+    1,
+    window.innerWidth || 0,
+    document.documentElement?.clientWidth || 0,
+    document.body?.clientWidth || 0
+  );
+  const height = Math.max(
+    1,
+    window.innerHeight || 0,
+    document.documentElement?.clientHeight || 0,
+    document.body?.clientHeight || 0
+  );
+  const scale = Math.min(1, SCREENSHOT_MAX_DIMENSION / Math.max(width, height));
+  return {
+    width,
+    height,
+    canvasWidth: Math.max(1, Math.round(width * scale)),
+    canvasHeight: Math.max(1, Math.round(height * scale)),
+    scale
+  };
+}
+
+function getActiveScreenshotElement() {
+  const active = playerState.activeElement;
+  if (active && (active.tagName === "IMG" || active.tagName === "VIDEO")) {
+    return active;
+  }
+
+  const visibleLayer = document.querySelector(".content-layer--visible");
+  if (visibleLayer) {
+    const media = visibleLayer.querySelector("img, video");
+    if (media) return media;
+  }
+
+  return null;
+}
+
+function encodeScreenshotCanvas(canvas, source) {
+  const mimeType = "image/jpeg";
+  const dataUrl = canvas.toDataURL(mimeType, 0.82);
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) throw new Error("Screenshot encoding failed");
+
+  return {
+    mimeType,
+    dataBase64: dataUrl.slice(comma + 1),
+    capturedAt: new Date().toISOString(),
+    width: canvas.width,
+    height: canvas.height,
+    source
+  };
+}
+
+function captureStatusScreenshot(reason) {
+  const viewport = getScreenshotViewport();
+  const canvas = document.createElement("canvas");
+  canvas.width = viewport.canvasWidth;
+  canvas.height = viewport.canvasHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D context unavailable");
+
+  const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+  gradient.addColorStop(0, "#111827");
+  gradient.addColorStop(1, "#0a0908");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const title = currentBrand?.name || "TomorrowOS";
+  const deviceId = localStorage.getItem("pairedDeviceId") || getDeviceInfo()?.deviceId || "unpaired";
+  const playlistName = playerState.activePlaylist?.name || playerState.activePlaylist?.id || "No playlist playing";
+  const lines = [
+    title,
+    reason,
+    `Device: ${deviceId}`,
+    `Playlist: ${playlistName}`,
+    `Captured: ${new Date().toLocaleString()}`
+  ];
+
+  ctx.fillStyle = "#f9fafb";
+  ctx.textBaseline = "top";
+  ctx.font = `600 ${Math.max(24, Math.round(canvas.width * 0.045))}px sans-serif`;
+  ctx.fillText(lines[0], Math.round(canvas.width * 0.07), Math.round(canvas.height * 0.12));
+  ctx.font = `400 ${Math.max(16, Math.round(canvas.width * 0.022))}px sans-serif`;
+  let y = Math.round(canvas.height * 0.24);
+  for (let i = 1; i < lines.length; i += 1) {
+    ctx.fillText(lines[i], Math.round(canvas.width * 0.07), y);
+    y += Math.round(canvas.height * 0.075);
+  }
+
+  return encodeScreenshotCanvas(canvas, "status");
+}
+
+async function captureNativeBrightSignScreen() {
+  const capture = getPlatform()?.captureDeviceScreenshot;
+  if (typeof capture !== "function") {
+    throw new Error("BrightSign screenshot API not available");
+  }
+  return capture();
+}
+
+async function captureDeviceScreenshot() {
+  try {
+    return await captureNativeBrightSignScreen();
+  } catch (err) {
+    console.warn("[TomorrowOS][screenshot] native capture failed, using fallback:", err);
+  }
+
+  const el = getActiveScreenshotElement();
+  if (el?.tagName === "IMG") {
+    if (!el.complete) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Image not ready for screenshot")), 3000);
+        el.addEventListener("load", () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+        el.addEventListener("error", () => {
+          clearTimeout(timer);
+          reject(new Error("Image failed before screenshot"));
+        }, { once: true });
+      });
+    }
+
+    const viewport = getScreenshotViewport();
+    const canvas = document.createElement("canvas");
+    canvas.width = viewport.canvasWidth;
+    canvas.height = viewport.canvasHeight;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context unavailable");
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const rect = el.getBoundingClientRect();
+    ctx.drawImage(
+      el,
+      Math.round(rect.left * viewport.scale),
+      Math.round(rect.top * viewport.scale),
+      Math.round(rect.width * viewport.scale),
+      Math.round(rect.height * viewport.scale)
+    );
+
+    return encodeScreenshotCanvas(canvas, "media-element");
+  }
+
+  return captureStatusScreenshot("Native screenshot unavailable on this device.");
 }
 
 
@@ -5058,9 +5236,28 @@ function getFileExtensionFromUrl(url, fallbackExt) {
   return ext;
 }
 
+function resolveContentDownloadUrl(url) {
+  const trimmed = String(url || "").trim();
+  if (!trimmed) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^wss?:\/\//i.test(trimmed)) {
+    return trimmed.replace(/^wss:/i, "https:").replace(/^ws:/i, "http:");
+  }
+  if (!httpEndpoint) return trimmed;
+  try {
+    return new URL(trimmed, `${httpEndpoint}/`).href;
+  } catch (_) {
+    return trimmed;
+  }
+}
 
 async function downloadToCache(url, fileName) {
   await storageReady;
+
+  const downloadUrl = resolveContentDownloadUrl(url);
+  if (!downloadUrl || !/^https?:\/\//i.test(downloadUrl)) {
+    throw new Error(`download URL is not absolute: ${String(url || "").slice(0, 160)}`);
+  }
 
   return new Promise((resolve, reject) => {
     try {
@@ -5076,7 +5273,7 @@ async function downloadToCache(url, fileName) {
       setDebug("Creating download request...");
 
       const request = new platform.DownloadRequest(
-        url,
+        downloadUrl,
         destination,
         fileName
       );
@@ -5095,6 +5292,12 @@ async function downloadToCache(url, fileName) {
         onfailed: function (id, error) {
           delete activeDownloads[id];
           setDebug(`Download failed: ${error.name} ${error.message}`);
+          console.error("[TomorrowOS][download] failed", {
+            sourceUrl: String(url || "").slice(-160),
+            downloadUrl: String(downloadUrl || "").slice(-160),
+            fileName,
+            error: error?.message || String(error)
+          });
           reject(new Error(error.name + ": " + error.message));
         },
 

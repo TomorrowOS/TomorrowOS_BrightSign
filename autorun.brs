@@ -214,7 +214,10 @@ Sub Main()
                 if eventData.reason = "load-error" then
                     print "message = "; eventData.message
                 else if eventData.reason = "message" then
-                    videoState = TomorrowHandleVideoCommand(h, msgPort, videoState, eventData.message)
+                    command = eventData.message
+                    if type(command) = "roAssociativeArray" then
+                        videoState = TomorrowHandleVideoCommand(h, msgPort, videoState, command)
+                    endif
                 endif
             endif
         endif

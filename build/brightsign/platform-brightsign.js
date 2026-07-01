@@ -120,6 +120,7 @@ try {
   let messagePortReady = false;
   let nextVideoRequestId = 1;
   const pendingVideoRequests = {};
+  const NATIVE_SCREENSHOT_REL = "tomorrowos-capture.jpg";
 
   function getMessagePort() {
     if (messagePortReady) return messagePort;
@@ -138,19 +139,19 @@ try {
     }
 
     if (messagePort && typeof messagePort.addEventListener === "function") {
-      const onMessage = (event) => handleVideoBridgeResponse(event?.data || event);
+      const onMessage = (event) => handleBridgeResponse(event?.data || event);
       try { messagePort.addEventListener("bsmessage", onMessage); } catch (_) {}
       try { messagePort.addEventListener("message", onMessage); } catch (_) {}
     } else if (messagePort) {
       try {
-        messagePort.onbsmessage = (event) => handleVideoBridgeResponse(event?.data || event);
+        messagePort.onbsmessage = (event) => handleBridgeResponse(event?.data || event);
       } catch (_) {}
     }
 
     return messagePort;
   }
 
-  function handleVideoBridgeResponse(data) {
+  function handleBridgeResponse(data) {
     if (!data || data.tomorrowos_video_response !== "1") return;
     const requestId = String(data.requestId || "");
     const pending = pendingVideoRequests[requestId];
@@ -219,6 +220,119 @@ try {
       console.warn("[TomorrowOS][brightsign] roVideoPlayer stop failed:", err);
       return null;
     });
+  }
+
+  function delayMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function readLocalFileBase64(absPath) {
+    const fs = getFs();
+    if (!fs) throw new Error("Node fs unavailable");
+    if (!fs.existsSync(absPath)) {
+      throw new Error(`Screenshot file not found at ${absPath}`);
+    }
+    const stat = fs.statSync(absPath);
+    if (!stat || stat.size <= 0) {
+      throw new Error("Screenshot file is empty");
+    }
+    return fs.readFileSync(absPath).toString("base64");
+  }
+
+  function clearStaleScreenshotFile() {
+    const fs = getFs();
+    if (!fs) return;
+    try {
+      const absPath = toAbsPath(NATIVE_SCREENSHOT_REL);
+      if (fs.existsSync(absPath)) {
+        fs.unlinkSync(absPath);
+      }
+    } catch (_) {}
+  }
+
+  function getScreenshotReadPaths() {
+    const rel = normalizeRelPath(NATIVE_SCREENSHOT_REL);
+    const paths = [toAbsPath(rel)];
+    const storageRoot = getStorageRoot().replace(/\/+$/, "");
+    if (storageRoot) paths.push(`${storageRoot}/${rel}`);
+    if (storageRoot !== "/storage/sd") paths.push(`/storage/sd/${rel}`);
+    if (storageRoot !== "/storage/flash") paths.push(`/storage/flash/${rel}`);
+    return [...new Set(paths)];
+  }
+
+  async function readScreenshotFileWithRetry(maxAttempts = 25, retryDelayMs = 200) {
+    const paths = getScreenshotReadPaths();
+    let lastError = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      for (const absPath of paths) {
+        try {
+          return { dataBase64: readLocalFileBase64(absPath), absPath };
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      await delayMs(retryDelayMs);
+    }
+    throw lastError || new Error("Failed to read screenshot file");
+  }
+
+  function buildScreenshotPayload(dataBase64, source, width, height) {
+    return {
+      mimeType: "image/jpeg",
+      dataBase64,
+      capturedAt: new Date().toISOString(),
+      source,
+      width: Number.isFinite(width) ? width : undefined,
+      height: Number.isFinite(height) ? height : undefined
+    };
+  }
+
+  async function captureDeviceScreenshot() {
+    if (!hasNode()) {
+      throw new Error("BrightSign Node runtime unavailable for screenshot");
+    }
+
+    clearStaleScreenshotFile();
+    const rel = normalizeRelPath(NATIVE_SCREENSHOT_REL);
+    const absPath = toAbsPath(rel);
+    const fileName = `SD:/${rel}`;
+    const destinationFileName = absPath.replace(/^\//, "");
+    const width = Math.max(
+      1,
+      window.screen?.width || 0,
+      window.innerWidth || 0,
+      document.documentElement?.clientWidth || 0,
+      1920
+    );
+    const height = Math.max(
+      1,
+      window.screen?.height || 0,
+      window.innerHeight || 0,
+      document.documentElement?.clientHeight || 0,
+      1080
+    );
+
+    const ScreenshotClass = require("@brightsign/screenshot");
+    const screenshot = new ScreenshotClass();
+    const params = {
+      fileName,
+      destinationFileName,
+      fileType: "JPEG",
+      quality: 82,
+      width,
+      height
+    };
+
+    if (typeof screenshot.asyncCapture === "function") {
+      await screenshot.asyncCapture(params);
+    } else if (typeof screenshot.syncCapture === "function") {
+      screenshot.syncCapture(params);
+    } else {
+      throw new Error("@brightsign/screenshot asyncCapture/syncCapture not available");
+    }
+
+    const { dataBase64 } = await readScreenshotFileWithRetry();
+    return buildScreenshotPayload(dataBase64, "brightsign-screenshot", width, height);
   }
 
   function getBsDeviceInfo() {
@@ -555,6 +669,7 @@ try {
     statLocalFile,
     playRoVideoPlayer,
     stopRoVideoPlayer,
+    captureDeviceScreenshot,
     getDeviceSerialNumber,
     getDeviceInfo,
     getBootUptimeSec,
