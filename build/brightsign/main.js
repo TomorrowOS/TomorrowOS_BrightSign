@@ -1794,21 +1794,33 @@ function parseHhMmToMinutes(value) {
 
 function normalizeOnOffTimerLocal(input) {
   if (!input || typeof input !== "object") return null;
-  const enabled = Boolean(input.enabled);
   const turnOnAt = String(input.turnOnAt || "").trim();
   const turnOffAt = String(input.turnOffAt || "").trim();
   if (parseHhMmToMinutes(turnOnAt) == null || parseHhMmToMinutes(turnOffAt) == null) {
     return null;
   }
   if (turnOnAt === turnOffAt) return null;
-  return { enabled, turnOnAt, turnOffAt };
+  return { turnOnAt, turnOffAt };
 }
 
 function loadOnOffTimer() {
   try {
     const raw = localStorage.getItem(ON_OFF_TIMER_KEY);
     if (!raw) return null;
-    return normalizeOnOffTimerLocal(JSON.parse(raw));
+    const parsed = JSON.parse(raw);
+    const normalized = normalizeOnOffTimerLocal(parsed);
+    // Drop legacy `enabled` from device storage (schedule = on/off times only).
+    if (
+      normalized &&
+      parsed &&
+      typeof parsed === "object" &&
+      Object.prototype.hasOwnProperty.call(parsed, "enabled")
+    ) {
+      try {
+        localStorage.setItem(ON_OFF_TIMER_KEY, JSON.stringify(normalized));
+      } catch (_) {}
+    }
+    return normalized;
   } catch (_) {
     return null;
   }
@@ -1839,7 +1851,7 @@ async function setPanelMuteState(muted) {
 }
 
 function shouldScreenBeOn(timer, now = new Date()) {
-  if (!timer?.enabled) return true;
+  if (!timer) return true;
   const onMinutes = parseHhMmToMinutes(timer.turnOnAt);
   const offMinutes = parseHhMmToMinutes(timer.turnOffAt);
   if (onMinutes == null || offMinutes == null) return true;
@@ -1853,11 +1865,11 @@ function shouldScreenBeOn(timer, now = new Date()) {
 
 async function applyOnOffTimerNow(reason) {
   const timer = loadOnOffTimer();
-  if (!timer || !timer.enabled) {
+  if (!timer) {
     if (lastAppliedPanelMute === true) {
       try {
         await setPanelMuteState(false);
-        console.log("[TomorrowOS][onOffTimer] unmuted (timer disabled)", reason || "");
+        console.log("[TomorrowOS][onOffTimer] unmuted (no timer)", reason || "");
       } catch (err) {
         console.error("[TomorrowOS][onOffTimer] unmute failed:", err);
       }
@@ -1903,9 +1915,9 @@ async function setOnOffTimerFromCms(timerInput) {
     onOffTimer: normalized,
     muted: Boolean(result.muted),
     applied: Boolean(result.applied),
-    message: normalized?.enabled
+    message: normalized
       ? "On/off timer saved (display power-save schedule)"
-      : "On/off timer disabled"
+      : "On/off timer cleared"
   };
 }
 
