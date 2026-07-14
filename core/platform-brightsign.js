@@ -383,6 +383,51 @@ try {
     return false;
   }
 
+  /** Cached HDMI videooutput for on/off timer (power-save = screen off, player stays up). */
+  let videoOutputInstance = null;
+
+  function getVideoOutputConfiguration() {
+    if (videoOutputInstance) return videoOutputInstance;
+    if (!hasNode()) {
+      throw new Error("BrightSign Node.js APIs unavailable");
+    }
+    const VideoOutputClass = require("@brightsign/videooutput");
+    const candidates = ["HDMI-1", "hdmi", "HDMI-2", "HDMI-3", "HDMI-4"];
+    let lastErr = null;
+    for (let i = 0; i < candidates.length; i += 1) {
+      try {
+        videoOutputInstance = new VideoOutputClass(candidates[i]);
+        return videoOutputInstance;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error("BrightSign videooutput unavailable");
+  }
+
+  function canSetDisplayMute() {
+    try {
+      if (!hasNode()) return false;
+      require("@brightsign/videooutput");
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
+   * Blank the attached display via HDMI power-save (no TMDS signal).
+   * Player / Node / CMS WebSocket stay running — mirrors Tizen panel mute.
+   */
+  async function setDisplayMuted(muted) {
+    const output = getVideoOutputConfiguration();
+    if (typeof output.setPowerSaveMode !== "function") {
+      throw new Error("BrightSign setPowerSaveMode not available");
+    }
+    await output.setPowerSaveMode(!!muted);
+    return true;
+  }
+
   function makeDirEntry(absPath, isDirectory) {
     const pathMod = getPath();
     const name = pathMod ? pathMod.basename(absPath) : absPath.split("/").pop();
@@ -674,6 +719,8 @@ try {
     getDeviceInfo,
     getBootUptimeSec,
     rebootDevice,
+    canSetDisplayMute,
+    setDisplayMuted,
     isRuntime() {
       return true;
     },
