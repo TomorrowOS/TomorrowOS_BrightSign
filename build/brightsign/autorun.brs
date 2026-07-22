@@ -1,6 +1,7 @@
 ' TomorrowOS BrightSign autorun
 ' Pattern matches working testappBrightSign (SetPort + sleep before Show).
 ' SD root: autorun.brs, index.html, main.js, platform-brightsign.js, style.css, ...
+' Display size follows BrightSign docs: roVideoMode.GetResX/GetResY for the graphics plane.
 
 Function TomorrowNormalizeVideoPath(path As Dynamic) As String
     p = ""
@@ -24,6 +25,41 @@ Function TomorrowVideoTransform(orientation As Dynamic) As String
     if orient = "portrait-left" then return "rot90"
     return "identity"
 End Function
+
+' Graphics-plane rectangle (BrightSign coordinate system for HtmlWidget / video).
+' Falls back to 1920x1080 if roVideoMode is unavailable.
+Function TomorrowDisplayRect() As Object
+    gaa = GetGlobalAA()
+    w = 1920
+    h = 1080
+    if type(gaa) = "roAssociativeArray" then
+        if gaa.DoesExist("displayWidth") then
+            if gaa.displayWidth >= 64 then w = gaa.displayWidth
+        endif
+        if gaa.DoesExist("displayHeight") then
+            if gaa.displayHeight >= 64 then h = gaa.displayHeight
+        endif
+    endif
+    return CreateObject("roRectangle", 0, 0, w, h)
+End Function
+
+Sub TomorrowInitDisplaySize()
+    gaa = GetGlobalAA()
+    w = 1920
+    h = 1080
+    vm = CreateObject("roVideoMode")
+    if type(vm) = "roVideoMode" then
+        ' Do not call SetMode here - changing mode can reboot the player.
+        ' Query the current graphics plane only (official GetResX/GetResY).
+        w = vm.GetResX()
+        h = vm.GetResY()
+    endif
+    if w < 64 then w = 1920
+    if h < 64 then h = 1080
+    gaa.displayWidth = w
+    gaa.displayHeight = h
+    print "[TomorrowOS] graphics plane "; w; "x"; h
+End Sub
 
 Sub TomorrowReplyVideoCommand(h As Object, requestId As Dynamic, ok As Boolean, message As String)
     if requestId = invalid then return
@@ -61,7 +97,7 @@ Function TomorrowEnsureVideoPlayer(state As Object, slot As Integer, msgPort As 
         videoPlayer = CreateObject("roVideoPlayer")
         if type(videoPlayer) <> "roVideoPlayer" then return invalid
         videoPlayer.SetPort(msgPort)
-        videoPlayer.SetRectangle(CreateObject("roRectangle", 0, 0, 1920, 1080))
+        videoPlayer.SetRectangle(TomorrowDisplayRect())
         videoPlayer.SetViewMode("FillScreenAndCentered")
         state.videoPlayers[slot] = videoPlayer
     endif
@@ -132,7 +168,7 @@ Function TomorrowHandleVideoCommand(h As Object, msgPort As Object, state As Obj
     loopMode = "NoLoop"
     if command.loop = true then loopMode = "AlwaysLoop"
 
-    videoPlayer.SetRectangle(CreateObject("roRectangle", 0, 0, 1920, 1080))
+    videoPlayer.SetRectangle(TomorrowDisplayRect())
     videoPlayer.SetViewMode("FillScreenAndCentered")
     videoPlayer.SetTransform(transform)
     videoPlayer.SetLoopMode(loopMode)
@@ -172,6 +208,11 @@ Function TomorrowHandleVideoCommand(h As Object, msgPort As Object, state As Obj
 End Function
 
 Sub Main()
+    ' Required for multi-plane HTML + video on BrightSign (official samples).
+    EnableZoneSupport(1)
+
+    TomorrowInitDisplaySize()
+
     msgPort = CreateObject("roMessagePort")
     videoPlayers = CreateObject("roArray", 2, true)
     videoPlayers.Push(invalid)
@@ -182,7 +223,7 @@ Sub Main()
         nextZIndex: 2
     }
 
-    r = CreateObject("roRectangle", 0, 0, 1920, 1080)
+    r = TomorrowDisplayRect()
 
     config = {
         url: "file:///sd:/index.html"
@@ -199,7 +240,7 @@ Sub Main()
     h = CreateObject("roHtmlWidget", r, config)
     h.SetPort(msgPort)
 
-    ' Same 10s delay as testappBrightSign — lets storage/network settle before Show.
+    ' Same 10s delay as testappBrightSign - lets storage/network settle before Show.
     sleep(10000)
 
     h.Show()

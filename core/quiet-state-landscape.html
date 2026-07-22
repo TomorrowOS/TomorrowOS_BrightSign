@@ -225,30 +225,6 @@
     background: rgba(255, 90, 90, 0.8);
   }
 
-  /* ============ DIAGNOSTIC HINT ============ */
-  /* Visible briefly on load, then fades. Tells operator the code exists. */
-  .diag-hint-banner {
-    position: fixed;
-    bottom: 70px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 24;
-    font-family: var(--mono);
-    font-size: 10.5px;
-    color: var(--text-dimmer);
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    opacity: 0;
-    animation: hintCycle 12s var(--ease) 2.5s forwards;
-    white-space: nowrap;
-  }
-  @keyframes hintCycle {
-    0%   { opacity: 0; }
-    8%   { opacity: 0.7; }
-    50%  { opacity: 0.7; }
-    100% { opacity: 0; }
-  }
-
   /* ============ DIAGNOSTIC OVERLAY (operator) ============ */
   .diag-trigger {
     position: fixed;
@@ -416,9 +392,6 @@
   <div class="remote-dot" data-slot="2"></div>
   <div class="remote-dot" data-slot="3"></div>
 </div>
-
-<!-- ============ DIAGNOSTIC HINT (fades in then out on first load) ============ -->
-<div class="diag-hint-banner">Press 0 · 0 · 0 · 0 on the remote for diagnostics</div>
 
 <!-- ============ DIAGNOSTIC OVERLAY ============ -->
 <div class="diag-overlay" id="diagOverlay">

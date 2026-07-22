@@ -243,6 +243,42 @@ function normalizeCmsEndpointInput(raw) {
 }
 
 /**
+ * Candidate WebSocket URLs for one CMS host.
+ * Vercel Functions WebSockets mount under `/api` — try that when origin WS fails.
+ * @param {string} wsUrl
+ * @returns {string[]}
+ */
+function cmsWebSocketCandidates(wsUrl) {
+  let u;
+  try {
+    u = new URL(wsUrl);
+  } catch {
+    return [wsUrl];
+  }
+  const candidates = [];
+  const push = (href) => {
+    if (href && !candidates.includes(href)) candidates.push(href);
+  };
+  push(u.href);
+  const base = `${u.protocol}//${u.host}`;
+  const path = u.pathname || "/";
+  if (path === "/" || path === "") {
+    push(`${base}/`);
+    push(`${base}/api`);
+    push(`${base}/api/`);
+  } else if (path === "/api" || path === "/api/") {
+    push(`${base}/`);
+    push(`${base}/api`);
+  }
+  if (/\.vercel\.app$/i.test(u.hostname) || /\.vercel\.dev$/i.test(u.hostname)) {
+    push(`${base}/`);
+    push(`${base}/api`);
+    push(`${base}/api/`);
+  }
+  return candidates;
+}
+
+/**
  * Open a short-lived WebSocket to verify the CMS accepts connections.
  * @param {string} wsUrl
  * @param {number} timeoutMs
@@ -280,6 +316,23 @@ function verifyCmsWebSocketReachable(wsUrl, timeoutMs) {
       if (!settled) done(false);
     };
   });
+}
+
+/**
+ * Try WebSocket candidates until one connects. Returns the working URL or null.
+ * @param {string} wsUrl
+ * @param {number} timeoutMs
+ * @returns {Promise<string|null>}
+ */
+async function resolveReachableCmsWebSocket(wsUrl, timeoutMs) {
+  const candidates = cmsWebSocketCandidates(wsUrl);
+  const perTry = Math.max(2500, Math.floor((timeoutMs || 12000) / candidates.length));
+  for (const candidate of candidates) {
+    // eslint-disable-next-line no-await-in-loop
+    const ok = await verifyCmsWebSocketReachable(candidate, perTry);
+    if (ok) return candidate;
+  }
+  return null;
 }
 
 const cmsSetupScreen = document.getElementById("cmsSetupScreen");
@@ -733,17 +786,48 @@ function getLogicalDisplaySize() {
 }
 
 function isLayoutViewportInflated() {
-  const { width: sw, height: sh } = getLogicalDisplaySize();
+  // Compare against physical screen (HtmlWidget / graphics plane), not logical portrait size.
+  const sw = Number(window.screen && window.screen.width) || 0;
+  const sh = Number(window.screen && window.screen.height) || 0;
   const dw = document.documentElement.clientWidth || 0;
   const dh = document.documentElement.clientHeight || 0;
-  if (!dw || !dh) return false;
+  if (!dw || !dh || !sw || !sh) return false;
   return dw > sw * 1.15 || dh > sh * 1.15;
 }
 
+/**
+ * BrightSign-safe layout correction for Series 5 inflated Chromium viewports.
+ * - Does not rewrite <meta viewport>
+ * - Does not pin html/body width/height (that blanked Series 5 previously)
+ * - Only nudges landscape body with margin when client box is larger than screen
+ *   so flex-centered UI sits in the visible area instead of the bottom-right.
+ */
 function resetDocumentLayoutViewport() {
   try {
     window.scrollTo(0, 0);
   } catch (_) {}
+
+  const body = document.body;
+  if (body) {
+    if (
+      isBrightSignRuntime() &&
+      !isPortraitOrientation() &&
+      isLayoutViewportInflated()
+    ) {
+      const sw = Number(window.screen && window.screen.width) || 0;
+      const sh = Number(window.screen && window.screen.height) || 0;
+      const cw = document.documentElement.clientWidth || 0;
+      const ch = document.documentElement.clientHeight || 0;
+      const dx = Math.max(0, Math.round((cw - sw) / 2));
+      const dy = Math.max(0, Math.round((ch - sh) / 2));
+      body.style.marginLeft = dx ? `-${dx}px` : "";
+      body.style.marginTop = dy ? `-${dy}px` : "";
+    } else {
+      body.style.marginLeft = "";
+      body.style.marginTop = "";
+    }
+  }
+
   void document.documentElement.offsetHeight;
 }
 
@@ -1514,6 +1598,7 @@ function applyOrientation() {
     "orient-portrait-left"
   );
   html.classList.add(`orient-${orient}`);
+  resetDocumentLayoutViewport();
 
   const page = getIdleStatePage();
   const orientChanged = idleStateLoadedSrc && idleStateLoadedSrc !== page;
@@ -1624,8 +1709,8 @@ async function ensureCmsReachableAndProceed() {
     window.__tomorrowShowBootError("Connecting to CMS...");
   }
 
-  const ok = await verifyCmsWebSocketReachable(wsUrl, 12000);
-  if (!ok) {
+  const reachable = await resolveReachableCmsWebSocket(wsUrl, 15000);
+  if (!reachable) {
     const message = `Could not connect to CMS at ${wsUrl}. Retrying in ${BOOT_CMS_RETRY_MS / 1000}s...`;
     console.warn("[TomorrowOS]", message);
     if (typeof window.__tomorrowShowBootError === "function") {
@@ -1635,6 +1720,11 @@ async function ensureCmsReachableAndProceed() {
       void ensureCmsReachableAndProceed();
     }, BOOT_CMS_RETRY_MS);
     return;
+  }
+
+  if (reachable !== wsUrl) {
+    persistCmsEndpoint(reachable);
+    setCmsEndpoints(reachable);
   }
 
   if (bootCmsRetryTimer) {
@@ -1667,10 +1757,10 @@ async function onCmsEndpointSaveClick(options = {}) {
   cmsEndpointSaveBtn.disabled = true;
   cmsSetupError.textContent = "Connecting...";
 
-  const ok = await verifyCmsWebSocketReachable(normalized, 12000);
+  const reachable = await resolveReachableCmsWebSocket(normalized, 15000);
   cmsEndpointSaveBtn.disabled = false;
 
-  if (!ok) {
+  if (!reachable) {
     cmsSetupError.textContent =
       "Could not connect. Check the URL, firewall, and that the CMS is running.";
     if (options.source === "brightsign-auto") {
@@ -1681,8 +1771,8 @@ async function onCmsEndpointSaveClick(options = {}) {
     return;
   }
 
-  persistCmsEndpoint(normalized);
-  setCmsEndpoints(normalized);
+  persistCmsEndpoint(reachable);
+  setCmsEndpoints(reachable);
   clearPairedState();
   discardStalePlaybackCache();
   showPairingUiWaitingForCode();
@@ -1866,15 +1956,27 @@ function shouldScreenBeOn(timer, now = new Date()) {
 async function applyOnOffTimerNow(reason) {
   const timer = loadOnOffTimer();
   if (!timer) {
-    if (lastAppliedPanelMute === true) {
-      try {
-        await setPanelMuteState(false);
-        console.log("[TomorrowOS][onOffTimer] unmuted (no timer)", reason || "");
-      } catch (err) {
-        console.error("[TomorrowOS][onOffTimer] unmute failed:", err);
-      }
+    // No schedule: always restore HDMI output. Leaving power-save on after
+    // clear/reboot made BrightSign displays permanently blank.
+    if (lastAppliedPanelMute === false) {
+      return { applied: false, muted: false, timer: null };
     }
-    return { applied: false, muted: false, timer };
+    try {
+      await setPanelMuteState(false);
+      console.log(
+        "[TomorrowOS][onOffTimer] power-save OFF (no timer)",
+        reason || ""
+      );
+      return { applied: true, muted: false, timer: null };
+    } catch (err) {
+      console.error("[TomorrowOS][onOffTimer] unmute failed:", err);
+      return {
+        applied: false,
+        muted: lastAppliedPanelMute === true,
+        timer: null,
+        error: err.message
+      };
+    }
   }
 
   const screenOn = shouldScreenBeOn(timer);
@@ -1908,16 +2010,35 @@ function ensureOnOffTimerScheduler() {
 }
 
 async function setOnOffTimerFromCms(timerInput) {
+  const clearRequested =
+    timerInput == null ||
+    timerInput === false ||
+    (typeof timerInput === "object" &&
+      (timerInput.clear === true ||
+        (Object.keys(timerInput).length === 0)));
+
+  if (clearRequested) {
+    persistOnOffTimer(null);
+    const result = await applyOnOffTimerNow("cms-clear");
+    return {
+      onOffTimer: null,
+      muted: Boolean(result.muted),
+      applied: Boolean(result.applied),
+      message: "On/off timer cleared; display power-save turned off"
+    };
+  }
+
   const normalized = persistOnOffTimer(timerInput);
+  if (!normalized) {
+    throw new Error("Invalid on/off timer (turnOnAt/turnOffAt required, HH:mm, different)");
+  }
   ensureOnOffTimerScheduler();
   const result = await applyOnOffTimerNow("cms-set");
   return {
     onOffTimer: normalized,
     muted: Boolean(result.muted),
     applied: Boolean(result.applied),
-    message: normalized
-      ? "On/off timer saved (display power-save schedule)"
-      : "On/off timer cleared"
+    message: "On/off timer saved (display power-save schedule)"
   };
 }
 
@@ -2588,7 +2709,7 @@ function buildDeviceHandshake() {
 
   return {
     platform: platformId,
-    playerVersion: "1.0.0",
+    playerVersion: "1.1.0",
     deviceName: model || defaultName,
     system: "BrightSignOS",
     serialNumber,
@@ -2688,7 +2809,10 @@ function connect() {
     }
 
     if (msg.type === "pairing.code" && msg.method === "tomorrowos.pairing.createCode") {
-      showUnpairedPairingCode(msg.code);
+      // Ignore stale codes after pairing.verified (late hello / reconnect race).
+      if (!isDevicePaired()) {
+        showUnpairedPairingCode(msg.code);
+      }
     }
 
     if (msg.type === "device.resumed" && msg.method === "tomorrowos.pairing.resume") {
@@ -2859,7 +2983,11 @@ function connect() {
 
     if (msg.type === "command" && msg.method === "device.display.setOnOffTimer") {
       try {
-        const timerInput = msg.params?.onOffTimer ?? msg.params;
+        const params = msg.params && typeof msg.params === "object" ? msg.params : {};
+        const timerInput =
+          Object.prototype.hasOwnProperty.call(params, "onOffTimer")
+            ? params.onOffTimer
+            : params;
         const data = await setOnOffTimerFromCms(timerInput);
         socket.send(JSON.stringify({
           type: "command.result",
@@ -3061,7 +3189,7 @@ function getHiddenDeviceMenuRows() {
     else cmsConnection = "Disconnected";
   }
 
-  let playerVersion = "1.0.0";
+  let playerVersion = "1.1.0";
   try {
     playerVersion = buildDeviceHandshake().playerVersion || playerVersion;
   } catch (_) {}
@@ -3140,6 +3268,7 @@ function removeStaticBootShell() {
 
 window.onload = function () {
   removeStaticBootShell();
+  resetDocumentLayoutViewport();
 
   if (!applyBootConfig()) return;
 
