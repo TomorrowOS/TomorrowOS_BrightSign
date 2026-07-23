@@ -225,6 +225,9 @@ Sub Main()
 
     r = TomorrowDisplayRect()
 
+    ' Chromium 120 (BOS 9.1+): iframes default to no Node / BS objects.
+    ' trusted_iframes_enabled restores access for quiet-state + CMS widget iframes.
+    ' On 8.5.x the flag is unknown and CreateObject may return invalid - fall back.
     config = {
         url: "file:///sd:/index.html"
         nodejs_enabled: true
@@ -235,9 +238,21 @@ Sub Main()
         storage_path: "SD:"
         storage_quota: 1073741824
         hwz_default: "on"
+        security_params: {
+            trusted_iframes_enabled: true
+        }
     }
 
     h = CreateObject("roHtmlWidget", r, config)
+    if type(h) <> "roHtmlWidget" then
+        print "[TomorrowOS] HtmlWidget with trusted_iframes_enabled failed; retrying without (8.5.x)"
+        config.security_params.Delete("trusted_iframes_enabled")
+        h = CreateObject("roHtmlWidget", r, config)
+    endif
+    if type(h) <> "roHtmlWidget" then
+        print "[TomorrowOS] HtmlWidget create failed even without trusted_iframes_enabled"
+        return
+    endif
     h.SetPort(msgPort)
 
     ' Same 10s delay as testappBrightSign - lets storage/network settle before Show.
