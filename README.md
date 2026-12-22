@@ -27,7 +27,7 @@ BrightSign port of the TomorrowOS player from `Tomorrow MVP` (Tizen). **UI, CMS 
 ## Build / deploy
 
 ```powershell
-cd "D:\Amped Digital\TomorrowOS\TomorrowOS BrightSign"
+# From the repository root
 npm run build
 ```
 
