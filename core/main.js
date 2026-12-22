@@ -2709,7 +2709,7 @@ function buildDeviceHandshake() {
 
   return {
     platform: platformId,
-    playerVersion: "1.1.0",
+    playerVersion: "1.0.0",
     deviceName: model || defaultName,
     system: "BrightSignOS",
     serialNumber,
@@ -2914,7 +2914,7 @@ function connect() {
       }
     }
 
-    if (msg.type === "command" && msg.method === "device.captureScreen") {
+    if (msg.type === "command" && msg.method === "device.telemetry.captureScreen") {
       try {
         const screenshot = await captureDeviceScreenshot();
         socket.send(JSON.stringify({
@@ -3189,7 +3189,7 @@ function getHiddenDeviceMenuRows() {
     else cmsConnection = "Disconnected";
   }
 
-  let playerVersion = "1.1.0";
+  let playerVersion = "1.0.0";
   try {
     playerVersion = buildDeviceHandshake().playerVersion || playerVersion;
   } catch (_) {}
@@ -3307,11 +3307,14 @@ function getDeviceCapabilities() {
         "device.content.clear": {
           supported: true
         },
-        "device.captureScreen": {
+        "device.telemetry.captureScreen": {
           supported: true
         },
         "device.display.setOnOffTimer": {
           supported: timerSupported
+        },
+        "device.firmware.update": {
+          supported: false
         }
       }
     };
@@ -3331,10 +3334,13 @@ function getDeviceCapabilities() {
       "device.content.clear": {
         supported: false
       },
-      "device.captureScreen": {
+      "device.telemetry.captureScreen": {
         supported: false
       },
       "device.display.setOnOffTimer": {
+        supported: false
+      },
+      "device.firmware.update": {
         supported: false
       }
     }
@@ -3501,14 +3507,12 @@ function normalizePolicy(params = {}) {
 
   if (Array.isArray(params.playlist)) {
     return {
-      playlists: [{ id: "default", name: "Default", items: params.playlist }],
-      fallback: { type: "brand" }
+      playlists: [{ id: "default", name: "Default", items: params.playlist }]
     };
   }
 
   return {
-    playlists: [],
-    fallback: { type: "brand" }
+    playlists: []
   };
 }
 
